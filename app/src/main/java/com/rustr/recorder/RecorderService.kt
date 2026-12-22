@@ -132,7 +132,7 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording(){
-        if(!running.getAndSet(false)){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return}
+        running.set(false)
         runCatching{virtualDisplay?.release()};virtualDisplay=null
         audioInputs.forEach{runCatching{it.stop()};it.release()};audioInputs.clear()
         runCatching{audioThread?.join(500)};runCatching{videoThread?.join(500)}
