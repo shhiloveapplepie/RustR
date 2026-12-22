@@ -118,41 +118,83 @@ class RecorderService : Service() {
     }
 
     private fun captureAudio() {
-        val pcm=ShortArray(2048); val extra=ShortArray(2048); val info=MediaCodec.BufferInfo()
-        while(running.get()) {
-            val n=audioInputs[0].read(pcm,0,pcm.size)
-            if(n<=0)continue
-            if(audioInputs.size>1){val m=audioInputs[1].read(extra,0,n);for(i in 0 until min(n,m))pcm[i]=((pcm[i].toInt()+extra[i].toInt())/2).toShort()}
-            val c=audio?:break; val ix=c.dequeueInputBuffer(10000)
-            if(ix>=0){val b=c.getInputBuffer(ix)!!;b.clear();for(i in 0 until min(n,b.remaining()/2))b.putShort(pcm[i]);val size=min(n*2,b.position());c.queueInputBuffer(ix,0,size,(System.nanoTime()/1000-sessionStartUs).coerceAtLeast(0),0)}
-            drainAudio(c,info)
-        }
+        val pcm=ShortArray(2048)
+        val extra=ShortArray(2048)
+        val info=MediaCodec.BufferInfo()
+        val codec=audio ?: return
+        try {
+            while (running.get()) {
+                val n=audioInputs.firstOrNull()?.read(pcm,0,pcm.size) ?: -1
+                if (n < 0) break
+                if (n == 0) { drainAudio(codec,info); continue }
+                if (audioInputs.size>1) {
+                    val m=audioInputs[1].read(extra,0,n).coerceAtLeast(0)
+                    for(i in 0 until min(n,m)) pcm[i]=((pcm[i].toInt()+extra[i].toInt())/2).toShort()
+                }
+                val ix=codec.dequeueInputBuffer(10000)
+                if(ix>=0) {
+                    val b=codec.getInputBuffer(ix) ?: continue
+                    b.clear()
+                    val count=min(n,b.remaining()/2)
+                    for(i in 0 until count) b.putShort(pcm[i])
+                    codec.queueInputBuffer(ix,0,count*2,(System.nanoTime()/1000-sessionStartUs).coerceAtLeast(0),0)
+                }
+                drainAudio(codec,info)
+            }
+            val eosIndex=codec.dequeueInputBuffer(100000)
+            if(eosIndex>=0) codec.queueInputBuffer(eosIndex,0,0,(System.nanoTime()/1000-sessionStartUs).coerceAtLeast(0),MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            drainAudio(codec,info,waitForEos=true)
+        } catch (_:Exception) { }
     }
 
     private fun drainVideo() {
-        val c=video?:return;val info=MediaCodec.BufferInfo()
-        while(running.get()) {
-            val ix=c.dequeueOutputBuffer(info,10000)
-            if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){videoTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){
-                val b=c.getOutputBuffer(ix)
-                if(b!=null&&info.size>0) {
-                    if(firstVideoPtsUs<0L) firstVideoPtsUs=info.presentationTimeUs
-                    info.presentationTimeUs=(info.presentationTimeUs-firstVideoPtsUs).coerceAtLeast(0L)
-                    synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}}
+        val c=video ?: return
+        val info=MediaCodec.BufferInfo()
+        var eosSent=false
+        var eosSeen=false
+        try {
+            while(!eosSeen) {
+                if(!running.get() && !eosSent) {
+                    runCatching { c.signalEndOfInputStream() }
+                    eosSent=true
                 }
-                c.releaseOutputBuffer(ix,false)
+                val ix=c.dequeueOutputBuffer(info,10000)
+                if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) synchronized(lock) {
+                    videoTrack=muxer!!.addTrack(c.outputFormat); startMuxerIfReady()
+                } else if(ix>=0) {
+                    val b=c.getOutputBuffer(ix)
+                    if(b!=null && info.size>0) {
+                        if(firstVideoPtsUs<0L) firstVideoPtsUs=info.presentationTimeUs
+                        info.presentationTimeUs=(info.presentationTimeUs-firstVideoPtsUs).coerceAtLeast(0L)
+                        synchronized(lock) {
+                            if(muxerStarted) { b.position(info.offset); b.limit(info.offset+info.size); muxer!!.writeSampleData(videoTrack,b,info) }
+                        }
+                    }
+                    eosSeen=(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0
+                    c.releaseOutputBuffer(ix,false)
+                }
             }
-        }
+        } catch (_:Exception) { }
     }
 
-    private fun drainAudio(c:MediaCodec,info:MediaCodec.BufferInfo) {
-        while(true){val ix=c.dequeueOutputBuffer(info,0)
-            if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){audioTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(audioTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
-            else return
-        }
+    private fun drainAudio(c:MediaCodec,info:MediaCodec.BufferInfo,waitForEos:Boolean=false) {
+        var eosSeen=false
+        do {
+            val ix=c.dequeueOutputBuffer(info,if(waitForEos)10000 else 0)
+            if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) synchronized(lock) {
+                audioTrack=muxer!!.addTrack(c.outputFormat); startMuxerIfReady()
+            } else if(ix>=0) {
+                val b=c.getOutputBuffer(ix)
+                if(b!=null && info.size>0) synchronized(lock) {
+                    if(muxerStarted) { b.position(info.offset); b.limit(info.offset+info.size); muxer!!.writeSampleData(audioTrack,b,info) }
+                }
+                eosSeen=(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0
+                c.releaseOutputBuffer(ix,false)
+            } else if(!waitForEos) return
+            else if(ix==MediaCodec.INFO_TRY_AGAIN_LATER && !running.get() && !waitForEos) return
+        } while(!eosSeen && waitForEos)
     }
+
     private fun startMuxerIfReady(){if(!muxerStarted&&videoTrack>=0&&(mode=="NONE"||audioTrack>=0)){muxer!!.start();muxerStarted=true}}
 
 
@@ -215,7 +257,7 @@ class RecorderService : Service() {
         removeFloatingControl()
         runCatching{virtualDisplay?.release()};virtualDisplay=null
         audioInputs.forEach{runCatching{it.stop()}}
-        runCatching{audioThread?.join(1500)};runCatching{videoThread?.join(1500)}
+        runCatching{audioThread?.join(5000)};runCatching{videoThread?.join(5000)}
         audioInputs.forEach{runCatching{it.release()}};audioInputs.clear()
         runCatching{audio?.stop()};runCatching{audio?.release()};audio=null
         runCatching{video?.stop()};runCatching{video?.release()};video=null
