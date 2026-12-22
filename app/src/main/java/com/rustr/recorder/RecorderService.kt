@@ -89,7 +89,6 @@ class RecorderService : Service() {
         if(mode!="NONE") setupAudio()
         virtualDisplay=projection!!.createVirtualDisplay("RustR",w,h,resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,null)
         running.set(true)
-        showFloatingControl()
         videoThread=Thread { drainVideo() }.also{it.start()}
         if(mode!="NONE") audioThread=Thread{ captureAudio() }.also{it.start()}
         getSystemService(NotificationManager::class.java).notify(NOTIFY,notification("Recording ${w}x${h} · ${fps} FPS"))
