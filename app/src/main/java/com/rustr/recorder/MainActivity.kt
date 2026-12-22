@@ -5,6 +5,9 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +30,8 @@ private val rates=listOf(4,8,10,12)
 
 class MainActivity:ComponentActivity(){
     private var pendingStart:((Int,Intent)->Unit)?=null
+    private var pendingProjection:(()->Unit)?=null
+    private val permissionLauncher=registerForActivityResult(ActivityResultContracts.RequestPermission()){ granted -> if(granted) pendingProjection?.invoke(); pendingProjection=null }
     private val projectionLauncher=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result->
         val data=result.data
         if(result.resultCode==Activity.RESULT_OK&&data!=null)pendingStart?.invoke(result.resultCode,data)
@@ -37,16 +42,24 @@ class MainActivity:ComponentActivity(){
     }
     private fun requestCapture(q:Quality,fps:Int,mbps:Int,audio:String){
         if(audio=="INTERNAL"&&Build.VERSION.SDK_INT<29)return
-        pendingStart={code,data->
+        val valid=runCatching{NativeBridge.validateRecordingConfig(q.w,q.h,fps,mbps*1_000_000)}.getOrDefault(false)
+        if(!valid)return
+        val launchProjection={
+            pendingStart={code,data->
             val service=Intent(this,RecorderService::class.java).apply{
                 action=RecorderService.START;putExtra(RecorderService.RESULT,code);putExtra(RecorderService.DATA,data)
                 putExtra(RecorderService.WIDTH,q.w);putExtra(RecorderService.HEIGHT,q.h);putExtra(RecorderService.FPS,fps)
                 putExtra(RecorderService.BITRATE,mbps*1_000_000);putExtra(RecorderService.AUDIO,audio)
             }
             if(Build.VERSION.SDK_INT>=26)startForegroundService(service) else startService(service)
+            }
+            val pm=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(pm.createScreenCaptureIntent())
         }
-        val pm=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(pm.createScreenCaptureIntent())
+        if(audio!="NONE" && ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            pendingProjection=launchProjection
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else launchProjection()
     }
     private fun stopCapture(){startService(Intent(this,RecorderService::class.java).setAction(RecorderService.STOP))}
 }
