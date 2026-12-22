@@ -13,6 +13,10 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.view.Surface
+import android.view.Gravity
+import android.view.WindowManager
+import android.graphics.PixelFormat
+import android.widget.TextView
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,6 +43,7 @@ class RecorderService : Service() {
     private var outputFile:File?=null
     private var sessionStartUs=0L
     private var firstVideoPtsUs=-1L
+    private var floatingButton:TextView?=null
 
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
@@ -165,7 +170,34 @@ class RecorderService : Service() {
             values.clear(); values.put(MediaStore.Video.Media.IS_PENDING,0)
             contentResolver.update(uri,values,null,null)
             file.delete()
+            showSavedNotification(uri)
         }
+    }
+
+
+    private fun showFloatingControl() {
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
+        val wm=getSystemService(WINDOW_SERVICE) as WindowManager
+        val view=TextView(this).apply {
+            text="■ STOP"; textSize=13f; setTextColor(android.graphics.Color.WHITE)
+            setPadding(24,16,24,16); setBackgroundColor(android.graphics.Color.rgb(220,75,55))
+            setOnClickListener { stopRecording() }
+        }
+        val type=if(Build.VERSION.SDK_INT>=26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val params=WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=20; y=180 }
+        runCatching { wm.addView(view,params); floatingButton=view }
+    }
+    private fun removeFloatingControl() {
+        floatingButton?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }
+        floatingButton=null
+    }
+    private fun showSavedNotification(uri:android.net.Uri) {
+        val nm=getSystemService(NotificationManager::class.java)
+        val channel="rustr_saved"
+        if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel(channel,"Saved recordings",NotificationManager.IMPORTANCE_DEFAULT))
+        val open=PendingIntent.getActivity(this,2,Intent(Intent.ACTION_VIEW).setDataAndType(uri,"video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val trim=PendingIntent.getActivity(this,3,Intent(Intent.ACTION_EDIT).setDataAndType(uri,"video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(43,Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("RustR · Video saved").setContentText("Tap to open recording").setContentIntent(open).setAutoCancel(true).addAction(Notification.Action.Builder(null,"Trim",trim).build()).build())
     }
 
     private fun notification(msg:String):Notification {
@@ -176,6 +208,7 @@ class RecorderService : Service() {
 
     private fun stopRecording(){
         running.set(false)
+        removeFloatingControl()
         runCatching{virtualDisplay?.release()};virtualDisplay=null
         audioInputs.forEach{runCatching{it.stop()};it.release()};audioInputs.clear()
         runCatching{audioThread?.join(500)};runCatching{videoThread?.join(500)}
