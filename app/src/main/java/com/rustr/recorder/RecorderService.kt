@@ -38,6 +38,7 @@ class RecorderService : Service() {
     private var mode="INTERNAL"
     private var outputFile:File?=null
     private var sessionStartUs=0L
+    private var firstVideoPtsUs=-1L
 
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
@@ -119,7 +120,15 @@ class RecorderService : Service() {
         while(running.get()) {
             val ix=c.dequeueOutputBuffer(info,10000)
             if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){videoTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
+            else if(ix>=0){
+                val b=c.getOutputBuffer(ix)
+                if(b!=null&&info.size>0) {
+                    if(firstVideoPtsUs<0L) firstVideoPtsUs=info.presentationTimeUs
+                    info.presentationTimeUs=(info.presentationTimeUs-firstVideoPtsUs).coerceAtLeast(0L)
+                    synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}}
+                }
+                c.releaseOutputBuffer(ix,false)
+            }
         }
     }
 
