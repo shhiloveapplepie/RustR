@@ -1,19 +1,26 @@
 # RustR
 
-Android screen recorder built with Kotlin + Jetpack Compose and a Rust native core.
+Android screen recorder using Kotlin + Jetpack Compose, Android MediaProjection / MediaCodec, and a Rust JNI configuration core.
 
-## Build without installing Android SDK/NDK locally
+## Features in this build
+- User-consented screen capture through MediaProjection.
+- Hardware H.264 video encoding and MP4 muxing.
+- AAC audio capture with selectable source: internal audio, microphone, both (mixed), or none.
+- Resolution presets: 360p, 480p, 720p, 1080p.
+- Frame rates: 30, 45, 60 FPS.
+- Video bitrates: 4, 8, 10, 12 Mbps.
+- Foreground notification with a Stop action.
+- Rust JNI validation for recording configuration.
 
-RustR uses GitHub Actions to build the APK in the cloud. Push to `main` or run the **Build Android APK** workflow manually. Download the APK from the workflow run's Artifacts section.
+## Platform notes
+- Minimum Android version: Android 8.0 (API 26).
+- Internal audio capture requires Android 10 (API 29) or newer and is limited by Android playback-capture policy and the source app's capture settings.
+- Microphone and playback capture require runtime audio permission.
+- Output is written to the app-specific Movies directory. It is not yet exported to the public Gallery automatically.
+- ARM64 (arm64-v8a) is the current native build target.
 
-## Stack
-- Kotlin + Jetpack Compose for Android UI and platform integration
-- Rust + JNI for native core logic
-- Android MediaProjection / MediaCodec are planned for the actual capture pipeline
-- ARM64 (`arm64-v8a`) starter target
+## Cloud build
+No Android SDK/NDK is needed on the development device. Push to main or run Build Android APK in GitHub Actions, then download RustR-debug-apk from the successful run's Artifacts section.
 
 ## Current status
-This is the project foundation. The dashboard and JNI bridge are included, but screen capture, audio capture, and MP4 encoding are not implemented yet. The app does not claim to record until those components are added.
-
-## Local build (optional)
-Requires JDK 17, Android SDK/NDK, Rust, and cargo-ndk. See `.github/workflows/android.yml` for the cloud build steps.
+This is an early recording-engine implementation. The capture and encoding pipeline is wired, but device testing is still required for encoder compatibility, audio routing, synchronization, and long-session stability. Do not treat the first APK as production-ready until those tests pass.
