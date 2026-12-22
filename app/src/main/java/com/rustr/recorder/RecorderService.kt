@@ -70,7 +70,14 @@ class RecorderService : Service() {
             setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE,bitrate); setInteger(MediaFormat.KEY_FRAME_RATE,fps); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2)
         }
-        video=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+        val encoders=MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC,true) } &&
+                info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        }
+        val selected=encoders.firstOrNull { !it.name.contains("google",true) } ?: encoders.firstOrNull()
+            ?: error("No H.264 Surface encoder found")
+        check(selected.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities.areSizeAndRateSupported(w,h,fps.toDouble())) { "Encoder cannot support selected resolution/FPS" }
+        video=MediaCodec.createByCodecName(selected.name).apply {
             configure(vf,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE); surface=createInputSurface(); start()
         }
         if(mode!="NONE") setupAudio()
