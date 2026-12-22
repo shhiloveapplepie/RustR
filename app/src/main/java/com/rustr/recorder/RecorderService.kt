@@ -33,6 +33,7 @@ class RecorderService : Service() {
     private val lock=Any(); private val running=AtomicBoolean(false)
     private var videoThread:Thread?=null; private var audioThread:Thread?=null
     private var mode="INTERNAL"
+    private var sessionStartUs=0L
 
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
@@ -52,6 +53,7 @@ class RecorderService : Service() {
 
     private fun startCapture(code:Int,data:Intent,w:Int,h:Int,fps:Int,bitrate:Int) {
         val pm=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        sessionStartUs=System.nanoTime()/1000
         projection=pm.getMediaProjection(code,data)
         projection!!.registerCallback(object:MediaProjection.Callback(){ override fun onStop(){ stopRecording() } },null)
         val folder=getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: filesDir
@@ -102,7 +104,7 @@ class RecorderService : Service() {
             if(n<=0)continue
             if(audioInputs.size>1){val m=audioInputs[1].read(extra,0,n);for(i in 0 until min(n,m))pcm[i]=((pcm[i].toInt()+extra[i].toInt())/2).toShort()}
             val c=audio?:break; val ix=c.dequeueInputBuffer(10000)
-            if(ix>=0){val b=c.getInputBuffer(ix)!!;b.clear();for(i in 0 until min(n,b.remaining()/2))b.putShort(pcm[i]);val size=min(n*2,b.position());c.queueInputBuffer(ix,0,size,System.nanoTime()/1000,0)}
+            if(ix>=0){val b=c.getInputBuffer(ix)!!;b.clear();for(i in 0 until min(n,b.remaining()/2))b.putShort(pcm[i]);val size=min(n*2,b.position());c.queueInputBuffer(ix,0,size,(System.nanoTime()/1000-sessionStartUs).coerceAtLeast(0),0)}
             drainAudio(c,info)
         }
     }
@@ -112,7 +114,7 @@ class RecorderService : Service() {
         while(running.get()) {
             val ix=c.dequeueOutputBuffer(info,10000)
             if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){videoTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
+            else if(ix>=0){info.presentationTimeUs=(info.presentationTimeUs-sessionStartUs).coerceAtLeast(0);val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
         }
     }
 
