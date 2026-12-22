@@ -2,6 +2,8 @@ package com.rustr.recorder
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -40,7 +42,7 @@ class MainActivity:ComponentActivity(){
         pendingStart=null
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);window.statusBarColor=android.graphics.Color.rgb(11,13,18);window.navigationBarColor=android.graphics.Color.rgb(11,13,18)
-        setContent{ RecorderScreen(onStart={q,f,b,a->requestCapture(q,f,b,a)},onStop={stopCapture()}) }
+        setContent{ RecorderScreen(onStart={q,f,b,a->requestCapture(q,f,b,a)},onStop={stopCapture()},onOverlay={requestOverlayPermission()}) }
     }
     private fun requestCapture(q:Quality,fps:Int,mbps:Int,audio:String){
         if(audio=="INTERNAL"&&Build.VERSION.SDK_INT<29)return
@@ -63,10 +65,11 @@ class MainActivity:ComponentActivity(){
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else launchProjection()
     }
+    private fun requestOverlayPermission(){ if(Build.VERSION.SDK_INT>=23&&!Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName"))) }
     private fun stopCapture(){startService(Intent(this,RecorderService::class.java).setAction(RecorderService.STOP))}
 }
 
-@Composable private fun RecorderScreen(onStart:(Quality,Int,Int,String)->Unit,onStop:()->Unit){
+@Composable private fun RecorderScreen(onStart:(Quality,Int,Int,String)->Unit,onStop:()->Unit,onOverlay:()->Unit){
     var quality by remember{mutableStateOf(qualities[2])};var fps by remember{mutableIntStateOf(60)}
     var bitrate by remember{mutableIntStateOf(8)};var audio by remember{mutableStateOf("INTERNAL")}
     var recording by remember{mutableStateOf(false)}
@@ -107,6 +110,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
+            OutlinedButton(onClick=onOverlay,modifier=Modifier.fillMaxWidth()){Text("ENABLE FLOATING STOP BUTTON")}
             Text("H.264 · MP4 · AAC · Internal audio capture requires Android 10+",color=Muted,fontSize=10.sp)
         }}
     }
