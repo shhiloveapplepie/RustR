@@ -54,7 +54,7 @@ class MainActivity:ComponentActivity(){
     override fun onResume(){
         super.onResume()
         if(Build.VERSION.SDK_INT<23 || Settings.canDrawOverlays(this)){
-            runCatching { startService(Intent(this,FloatingStartService::class.java)) }
+            runCatching { if(Build.VERSION.SDK_INT>=26) startForegroundService(Intent(this,FloatingStartService::class.java)) else startService(Intent(this,FloatingStartService::class.java)) }
         }
     }
     private fun startFromFloatingButton(){
