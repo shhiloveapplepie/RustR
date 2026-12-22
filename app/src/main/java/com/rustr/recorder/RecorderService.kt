@@ -2,6 +2,9 @@ package com.rustr.recorder
 
 import android.app.*
 import android.content.*
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.os.Environment
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.*
@@ -33,6 +36,7 @@ class RecorderService : Service() {
     private val lock=Any(); private val running=AtomicBoolean(false)
     private var videoThread:Thread?=null; private var audioThread:Thread?=null
     private var mode="INTERNAL"
+    private var outputFile:File?=null
     private var sessionStartUs=0L
 
     override fun onBind(intent:Intent?):IBinder?=null
@@ -59,7 +63,8 @@ class RecorderService : Service() {
         val folder=getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: filesDir
         folder.mkdirs()
         val stamp=SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())
-        muxer=MediaMuxer(File(folder,"RustR_"+stamp+".mp4").absolutePath,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        outputFile=File(cacheDir,"RustR_"+stamp+".mp4")
+        muxer=MediaMuxer(outputFile!!.absolutePath,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val vf=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,w,h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE,bitrate); setInteger(MediaFormat.KEY_FRAME_RATE,fps); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2)
@@ -114,7 +119,7 @@ class RecorderService : Service() {
         while(running.get()) {
             val ix=c.dequeueOutputBuffer(info,10000)
             if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){videoTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){info.presentationTimeUs=(info.presentationTimeUs-sessionStartUs).coerceAtLeast(0);val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
+            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(videoTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
         }
     }
 
@@ -126,6 +131,26 @@ class RecorderService : Service() {
         }
     }
     private fun startMuxerIfReady(){if(!muxerStarted&&videoTrack>=0&&(mode=="NONE"||audioTrack>=0)){muxer!!.start();muxerStarted=true}}
+
+
+    private fun publishRecording(file:File) {
+        if(!file.exists() || file.length()==0L) { file.delete(); return }
+        runCatching {
+            val values=ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME,file.name)
+                put(MediaStore.Video.Media.MIME_TYPE,"video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH,Environment.DIRECTORY_MOVIES+"/RustR")
+                put(MediaStore.Video.Media.IS_PENDING,1)
+            }
+            val uri=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)
+                ?: error("Could not create video entry")
+            contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: error("Could not open video output")
+            values.clear(); values.put(MediaStore.Video.Media.IS_PENDING,0)
+            contentResolver.update(uri,values,null,null)
+            file.delete()
+        }
+    }
 
     private fun notification(msg:String):Notification {
         if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"RustR recording",NotificationManager.IMPORTANCE_LOW))
@@ -142,6 +167,7 @@ class RecorderService : Service() {
         runCatching{video?.stop()};runCatching{video?.release()};video=null
         surface?.release();surface=null
         runCatching{if(muxerStarted)muxer?.stop()};runCatching{muxer?.release()};muxer=null
+        outputFile?.let { publishRecording(it) }; outputFile=null
         runCatching{projection?.stop()};projection=null
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
     }
