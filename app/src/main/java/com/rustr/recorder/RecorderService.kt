@@ -121,7 +121,7 @@ class RecorderService : Service() {
     private fun drainAudio(c:MediaCodec,info:MediaCodec.BufferInfo) {
         while(true){val ix=c.dequeueOutputBuffer(info,0)
             if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)synchronized(lock){audioTrack=muxer!!.addTrack(c.outputFormat);startMuxerIfReady()}
-            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(audioTrack,b,info)}};c.releaseOutputBuffer(ix)}
+            else if(ix>=0){val b=c.getOutputBuffer(ix);if(b!=null&&info.size>0)synchronized(lock){if(muxerStarted){b.position(info.offset);b.limit(info.offset+info.size);muxer!!.writeSampleData(audioTrack,b,info)}};c.releaseOutputBuffer(ix,false)}
             else return
         }
     }
