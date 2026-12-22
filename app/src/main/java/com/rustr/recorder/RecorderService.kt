@@ -37,7 +37,7 @@ class RecorderService : Service() {
     private var surface:Surface?=null; private var muxer:MediaMuxer?=null
     private var audioInputs= mutableListOf<AudioRecord>()
     private var videoTrack=-1; private var audioTrack=-1; private var muxerStarted=false
-    private val lock=Any(); private val running=AtomicBoolean(false)
+    private val lock=Any(); private val running=AtomicBoolean(false); private val stopRequested=AtomicBoolean(false); private val lifecycleLock=Any()
     private var videoThread:Thread?=null; private var audioThread:Thread?=null
     private var mode="INTERNAL"
     private var outputFile:File?=null
@@ -49,7 +49,7 @@ class RecorderService : Service() {
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         if(intent?.action==STOP){ stopRecording(); return START_NOT_STICKY }
         if(intent?.action!=START) return START_NOT_STICKY
-        startForeground(NOTIFY, notification("Preparing capture"))
+        if(Build.VERSION.SDK_INT>=29) { val types=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or (if(intent.getStringExtra(AUDIO)=="MIC" || intent.getStringExtra(AUDIO)=="BOTH") android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0); startForeground(NOTIFY,notification("Preparing capture"),types) } else startForeground(NOTIFY,notification("Preparing capture"))
         val w=intent.getIntExtra(WIDTH,1280); val h=intent.getIntExtra(HEIGHT,720)
         val fps=intent.getIntExtra(FPS,60); val bitrate=intent.getIntExtra(BITRATE,8_000_000)
         mode=intent.getStringExtra(AUDIO) ?: "INTERNAL"
@@ -57,7 +57,8 @@ class RecorderService : Service() {
         @Suppress("DEPRECATION")
         val data=if(Build.VERSION.SDK_INT>=33) intent.getParcelableExtra(DATA,Intent::class.java) else intent.getParcelableExtra(DATA) as? Intent
         if(data==null || code!=Activity.RESULT_OK){ stopSelf(); return START_NOT_STICKY }
-        Thread { try { for (left in 3 downTo 1) { getSystemService(NotificationManager::class.java).notify(NOTIFY,notification("Starting in $left…")); Thread.sleep(1000) }; startCapture(code,data,w,h,fps,bitrate) } catch(_:Exception){ stopRecording() } }.start()
+        stopRequested.set(false)
+        Thread { try { for (left in 3 downTo 1) { if(stopRequested.get()) return@Thread; getSystemService(NotificationManager::class.java).notify(NOTIFY,notification("Starting in $left…")); Thread.sleep(1000) }; synchronized(lifecycleLock) { if(!stopRequested.get()) startCapture(code,data,w,h,fps,bitrate) } } catch(_:Exception){ if(!stopRequested.get()) stopRecording() } }.start()
         return START_NOT_STICKY
     }
 
@@ -208,11 +209,14 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording(){
+        stopRequested.set(true)
+        synchronized(lifecycleLock) {
         running.set(false)
         removeFloatingControl()
         runCatching{virtualDisplay?.release()};virtualDisplay=null
-        audioInputs.forEach{runCatching{it.stop()};it.release()};audioInputs.clear()
-        runCatching{audioThread?.join(500)};runCatching{videoThread?.join(500)}
+        audioInputs.forEach{runCatching{it.stop()}}
+        runCatching{audioThread?.join(1500)};runCatching{videoThread?.join(1500)}
+        audioInputs.forEach{runCatching{it.release()}};audioInputs.clear()
         runCatching{audio?.stop()};runCatching{audio?.release()};audio=null
         runCatching{video?.stop()};runCatching{video?.release()};video=null
         surface?.release();surface=null
@@ -220,6 +224,7 @@ class RecorderService : Service() {
         outputFile?.let { publishRecording(it) }; outputFile=null
         runCatching{projection?.stop()};projection=null
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
+        }
     }
     override fun onDestroy(){if(running.get())stopRecording();super.onDestroy()}
 }
