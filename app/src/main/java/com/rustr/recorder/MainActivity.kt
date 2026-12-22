@@ -44,7 +44,23 @@ class MainActivity:ComponentActivity(){
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);window.statusBarColor=android.graphics.Color.rgb(11,13,18);window.navigationBarColor=android.graphics.Color.rgb(11,13,18)
         setContent{ RecorderScreen(onStart={q,f,b,a->requestCapture(q,f,b,a)},onStop={stopCapture()},onOverlay={requestOverlayPermission()}) }
+        if(intent?.action==ACTION_FLOAT_START) startFromFloatingButton()
     }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if(intent.action==ACTION_FLOAT_START) startFromFloatingButton()
+    }
+    override fun onResume(){
+        super.onResume()
+        if(Build.VERSION.SDK_INT<23 || Settings.canDrawOverlays(this)){
+            runCatching { startService(Intent(this,FloatingStartService::class.java)) }
+        }
+    }
+    private fun startFromFloatingButton(){
+        requestCapture(Quality("720p",1280,720),60,4,"INTERNAL")
+    }
+    companion object { const val ACTION_FLOAT_START="com.rustr.recorder.FLOAT_START" }
     private fun requestCapture(q:Quality,fps:Int,mbps:Int,audio:String){
         if(audio=="INTERNAL"&&Build.VERSION.SDK_INT<29)return
         val valid=runCatching{NativeBridge.validateRecordingConfig(q.w,q.h,fps,mbps*1_000_000)}.getOrDefault(false)
@@ -66,7 +82,10 @@ class MainActivity:ComponentActivity(){
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else launchProjection()
     }
-    private fun requestOverlayPermission(){ if(Build.VERSION.SDK_INT>=23&&!Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName"))) }
+    private fun requestOverlayPermission(){
+        if(Build.VERSION.SDK_INT>=23&&!Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
+        else runCatching { startService(Intent(this,FloatingStartService::class.java)) }
+    }
     private fun stopCapture(){startService(Intent(this,RecorderService::class.java).setAction(RecorderService.STOP))}
 }
 
@@ -112,7 +131,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             }
-            OutlinedButton(onClick=onOverlay,modifier=Modifier.fillMaxWidth()){Text("ENABLE FLOATING STOP BUTTON")}
+            OutlinedButton(onClick=onOverlay,modifier=Modifier.fillMaxWidth()){Text("ENABLE FLOATING RECORD BUTTON")}
             Text("H.264 · MP4 · AAC · Internal audio capture requires Android 10+",color=Muted,fontSize=10.sp)
         }}
     }
