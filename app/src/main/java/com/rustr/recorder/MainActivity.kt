@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 private val Bg=Color(0xFF0B0D12); private val Panel=Color(0xFF151922); private val Accent=Color(0xFFFF6B35); private val Muted=Color(0xFF9299A8)
 private data class Quality(val label:String,val w:Int,val h:Int)
 private val qualities=listOf(Quality("360p",640,360),Quality("480p",854,480),Quality("720p",1280,720),Quality("1080p",1920,1080))
-private val rates=listOf(4,8,10,12)
+private val rates=listOf(4,8,10,12)\nprivate val frameRates=listOf(30,45,60,90,120)
 
 class MainActivity:ComponentActivity(){
     private var pendingStart:((Int,Intent)->Unit)?=null
@@ -85,13 +85,13 @@ class MainActivity:ComponentActivity(){
                 Button(onClick={if(recording){onStop();recording=false}else{onStart(quality,fps,bitrate,audio);recording=true}},colors=ButtonDefaults.buttonColors(containerColor=if(recording)Color(0xFFB83D36)else Accent),modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(15.dp)){
                     Text(if(recording)"STOP RECORDING" else "START RECORDING",fontWeight=FontWeight.Bold)
                 }
-                Text("Recording file is saved in RustR app storage / Movies.",color=Muted,fontSize=10.sp,modifier=Modifier.padding(top=10.dp))
+                Text("Video tersimpan otomatis di Movies/RustR.",color=Muted,fontSize=10.sp,modifier=Modifier.padding(top=10.dp))
             }
             SettingSection("VIDEO RESOLUTION"){
                 ChoiceRow(qualities.map{it.label},quality.label){label->quality=qualities.first{it.label==label}}
             }
             SettingSection("FRAME RATE"){
-                ChoiceRow(listOf("30 FPS","45 FPS","60 FPS"),"${fps} FPS"){fps=it.substringBefore(" ").toInt()}
+                ChoiceRow(frameRates.map{"$it FPS"},"${fps} FPS"){fps=it.substringBefore(" ").toInt()}\n                Text("90/120 FPS tergantung kemampuan layar dan encoder perangkat.",color=Muted,fontSize=10.sp)
             }
             SettingSection("VIDEO BITRATE"){
                 ChoiceRow(rates.map{"${it} Mbps"},"${bitrate} Mbps"){bitrate=it.substringBefore(" ").toInt()}
