@@ -57,7 +57,7 @@ class RecorderService : Service() {
         @Suppress("DEPRECATION")
         val data=if(Build.VERSION.SDK_INT>=33) intent.getParcelableExtra(DATA,Intent::class.java) else intent.getParcelableExtra(DATA) as? Intent
         if(data==null || code!=Activity.RESULT_OK){ stopSelf(); return START_NOT_STICKY }
-        try { startCapture(code,data,w,h,fps,bitrate) } catch(_:Exception){ stopRecording() }
+        Thread { try { for (left in 3 downTo 1) { getSystemService(NotificationManager::class.java).notify(NOTIFY,notification("Starting in $left…")); Thread.sleep(1000) }; startCapture(code,data,w,h,fps,bitrate) } catch(_:Exception){ stopRecording() } }.start()
         return START_NOT_STICKY
     }
 
@@ -88,6 +88,7 @@ class RecorderService : Service() {
         if(mode!="NONE") setupAudio()
         virtualDisplay=projection!!.createVirtualDisplay("RustR",w,h,resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,null)
         running.set(true)
+        showFloatingControl()
         videoThread=Thread { drainVideo() }.also{it.start()}
         if(mode!="NONE") audioThread=Thread{ captureAudio() }.also{it.start()}
         getSystemService(NotificationManager::class.java).notify(NOTIFY,notification("Recording ${w}x${h} · ${fps} FPS"))
