@@ -177,9 +177,10 @@ class RecorderService : Service() {
     }
 
     private fun drainAudio(c:MediaCodec,info:MediaCodec.BufferInfo,waitForEos:Boolean=false) {
+        val deadline=System.nanoTime()+2_000_000_000L
         var eosSeen=false
         do {
-            val ix=c.dequeueOutputBuffer(info,if(waitForEos)10000 else 0)
+            val ix=c.dequeueOutputBuffer(info,10_000)
             if(ix==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) synchronized(lock) {
                 audioTrack=muxer!!.addTrack(c.outputFormat); startMuxerIfReady()
             } else if(ix>=0) {
@@ -189,34 +190,44 @@ class RecorderService : Service() {
                 }
                 eosSeen=(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0
                 c.releaseOutputBuffer(ix,false)
-            } else if(!waitForEos) return
-            else if(ix==MediaCodec.INFO_TRY_AGAIN_LATER && !running.get() && !waitForEos) return
-        } while(!eosSeen && waitForEos)
+            }
+            if(!waitForEos) return
+            if(System.nanoTime()>deadline) break
+        } while(!eosSeen)
     }
 
     private fun startMuxerIfReady(){if(!muxerStarted&&videoTrack>=0&&(mode=="NONE"||audioTrack>=0)){muxer!!.start();muxerStarted=true}}
 
 
     private fun publishRecording(file:File) {
-        if(!file.exists() || file.length()==0L) { file.delete(); return }
-        runCatching {
+        if(!file.exists() || file.length()<1024L) {
+            file.delete()
+            getSystemService(NotificationManager::class.java).notify(43,notification("Recording failed: empty video"))
+            return
+        }
+        var uri:android.net.Uri?=null
+        try {
             val values=ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME,file.name)
                 put(MediaStore.Video.Media.MIME_TYPE,"video/mp4")
                 put(MediaStore.Video.Media.RELATIVE_PATH,Environment.DIRECTORY_MOVIES+"/RustR")
                 put(MediaStore.Video.Media.IS_PENDING,1)
             }
-            val uri=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)
-                ?: error("Could not create video entry")
-            contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-                ?: error("Could not open video output")
-            values.clear(); values.put(MediaStore.Video.Media.IS_PENDING,0)
-            contentResolver.update(uri,values,null,null)
+            uri=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)
+                ?: error("MediaStore insert failed")
+            val copied=contentResolver.openOutputStream(uri!!,"w")?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: error("MediaStore output stream unavailable")
+            val update=ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING,0) }
+            check(contentResolver.update(uri!!,update,null,null)>0) { "Could not finalize saved video" }
             file.delete()
-            showSavedNotification(uri)
+            showSavedNotification(uri!!)
+        } catch(e:Exception) {
+            uri?.let { runCatching { contentResolver.delete(it,null,null) } }
+            getSystemService(NotificationManager::class.java).notify(43,notification("Save failed: "+(e.message ?: "unknown error")))
+            android.util.Log.e("RustR","Failed to publish recording",e)
         }
     }
-
 
     private fun showFloatingControl() {
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
@@ -256,13 +267,13 @@ class RecorderService : Service() {
         removeFloatingControl()
         runCatching{virtualDisplay?.release()};virtualDisplay=null
         audioInputs.forEach{runCatching{it.stop()}}
-        runCatching{audioThread?.join(5000)};runCatching{videoThread?.join(5000)}
+        runCatching{audioThread?.join(2500)};runCatching{videoThread?.join(3500)}
         audioInputs.forEach{runCatching{it.release()}};audioInputs.clear()
         runCatching{audio?.stop()};runCatching{audio?.release()};audio=null
         runCatching{video?.stop()};runCatching{video?.release()};video=null
         surface?.release();surface=null
         runCatching{if(muxerStarted)muxer?.stop()};runCatching{muxer?.release()};muxer=null
-        outputFile?.let { publishRecording(it) }; outputFile=null
+        if(muxerStarted) outputFile?.let { publishRecording(it) } else outputFile?.let { it.delete(); getSystemService(NotificationManager::class.java).notify(43,notification("Recording failed: encoder did not finalize")) }; outputFile=null
         runCatching{projection?.stop()};projection=null
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
         }
