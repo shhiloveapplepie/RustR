@@ -80,7 +80,7 @@ class RecorderService : Service() {
             info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC,true) } &&
                 info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         }
-        val selected=encoders.firstOrNull { !it.name.contains("google",true) } ?: encoders.firstOrNull()
+        val selected=if(Build.VERSION.SDK_INT>=29) encoders.firstOrNull { it.isHardwareAccelerated } ?: encoders.firstOrNull { !it.name.contains("google",true) } ?: encoders.firstOrNull() else encoders.firstOrNull { !it.name.contains("google",true) } ?: encoders.firstOrNull()
             ?: error("No H.264 Surface encoder found")
         check(selected.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities.areSizeAndRateSupported(w,h,fps.toDouble())) { "Encoder cannot support selected resolution/FPS" }
         video=MediaCodec.createByCodecName(selected.name).apply {
@@ -143,7 +143,7 @@ class RecorderService : Service() {
             val eosIndex=codec.dequeueInputBuffer(100000)
             if(eosIndex>=0) codec.queueInputBuffer(eosIndex,0,0,(System.nanoTime()/1000-sessionStartUs).coerceAtLeast(0),MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drainAudio(codec,info,waitForEos=true)
-        } catch (_:Exception) { }
+        } catch (e:Exception) { android.util.Log.e("RustR","Audio encoder drain failed",e) }
     }
 
     private fun drainVideo() {
@@ -173,7 +173,7 @@ class RecorderService : Service() {
                     c.releaseOutputBuffer(ix,false)
                 }
             }
-        } catch (_:Exception) { }
+        } catch (e:Exception) { android.util.Log.e("RustR","Video encoder drain failed",e) }
     }
 
     private fun drainAudio(c:MediaCodec,info:MediaCodec.BufferInfo,waitForEos:Boolean=false) {
