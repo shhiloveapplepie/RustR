@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -69,7 +71,7 @@ class MainActivity:ComponentActivity(){
     var bitrate by remember{mutableIntStateOf(8)};var audio by remember{mutableStateOf("INTERNAL")}
     var recording by remember{mutableStateOf(false)}
     MaterialTheme(colorScheme=darkColorScheme(primary=Accent,background=Bg,surface=Panel)){
-        Surface(Modifier.fillMaxSize(),color=Bg){Column(Modifier.fillMaxSize().padding(horizontal=20.dp,vertical=18.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+        Surface(Modifier.fillMaxSize(),color=Bg){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=18.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.size(46.dp).background(Accent,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){Text("R.",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Black)}
                 Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("RustR",color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Bold);Text("SCREEN RECORDER · RUST ENGINE",color=Muted,fontSize=9.sp,letterSpacing=1.1.sp)}
